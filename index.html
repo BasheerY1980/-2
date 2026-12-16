@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>برنامج الميزانية الشخصية</title>
+<meta name="claude:search" content="برنامج ميزانية شخصية بالعربية. يسجّل الدخل (راتب، أعمال حرة)، والمصروفات (سيارة، اتصالات، بيت، مطاعم، زكاة، إيجار وغيرها)، والديون علينا ولنا مع تواريخ السداد. يعرض تقارير ويصدّرها إلى Excel وPDF، ويدعم مستخدمين متعددين على نفس الجهاز.">
+<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#1f4e78"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--tx:#1b2430;--mu:#667085;--pr:#1f4e78;--ok:#188a4a;--bad:#c0392b;--bd:#e2e6ee;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#18202a;--tx:#e8edf4;--mu:#98a2b3;--pr:#6aa6dc;--ok:#3ecf7f;--bad:#ff7b6b;--bd:#2a3442}}
+:root[data-theme="dark"]{--bg:#0f141b;--card:#18202a;--tx:#e8edf4;--mu:#98a2b3;--pr:#6aa6dc;--ok:#3ecf7f;--bad:#ff7b6b;--bd:#2a3442}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font-family:Tahoma,Arial,sans-serif;font-size:15px}
+.wrap{max-width:980px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+h1{font-size:20px;margin:4px 0}h2{font-size:16px;margin:0 0 10px;color:var(--pr)}
+input,select,button{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);max-width:100%}
+button{cursor:pointer;background:var(--pr);color:#fff;border:0}button.g{background:transparent;color:var(--pr);border:1px solid var(--pr)}button.d{background:transparent;color:var(--bad);border:0;padding:4px 8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row>*{flex:1 1 130px}
+.tabs{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px}.tabs button{flex:0 0 auto;background:var(--card);color:var(--tx);border:1px solid var(--bd)}.tabs button.on{background:var(--pr);color:#fff}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.kpi{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px}.kpi b{display:block;font-size:19px;margin-top:4px}
+.in{color:var(--ok)}.out{color:var(--bad)}.mu{color:var(--mu);font-size:13px}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid var(--bd);text-align:right;white-space:nowrap}th{color:var(--mu);font-weight:600;font-size:13px}
+.bar{height:10px;background:var(--bd);border-radius:6px;overflow:hidden;margin:3px 0 9px}.bar i{display:block;height:100%;background:var(--pr)}
+.tag{padding:2px 8px;border-radius:10px;font-size:12px;background:var(--bd)}.late{background:var(--bad);color:#fff}
+.auth{max-width:380px;margin:8vh auto}.auth input{width:100%;margin-bottom:8px}
+footer{text-align:center;color:var(--mu);font-size:12px;padding:14px}
+@media print{body{background:#fff}.nop{display:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<footer>حقوق فكرية بشير شراح 2026</footer>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+const $=s=>document.querySelector(s), app=$('#app');
+const INC=['راتب','أعمال حرة','أخرى'];
+const EXP=['مصاريف سيارة','نت واتصالات','مصاريف البيت','طلعات وقطات','مصاريف خيرية','زكاة','مطاعم','فاتورة كهرباء','فاتورة مياه','إيجار','سفريات','مصروفات طبية','أخرى'];
+const fmt=n=>(+n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const today=()=>new Date().toISOString().slice(0,10);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let ST={user:null,tab:'dash',month:today().slice(0,7),data:null,rep:'month'};
+// ---------- Supabase (database + auth) ----------
+const cfg=window.BUDGET_CONFIG||{};
+const sb=(cfg.SUPABASE_URL&&!cfg.SUPABASE_URL.includes('YOUR')&&window.supabase)?supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY):null;
+async function loadAll(){
+ const r=await Promise.all(['income','expenses','debts'].map(t=>sb.from(t).select('*').order('created_at')));
+ const e=r.find(x=>x.error);if(e)throw e.error;
+ ST.data={income:r[0].data,expenses:r[1].data,debts:r[2].data};
+}
+async function run(p){const {error}=await p;if(error){alert('خطأ: '+error.message);return}await loadAll();render()}
+const add=(k,row)=>run(sb.from(k).insert(row));
+const del=(k,id)=>run(sb.from(k).delete().eq('id',id));
+const upd=(k,id,p)=>run(sb.from(k).update(p).eq('id',id));
+function authView(reg,msg=''){
+ app.innerHTML=`<div class="card auth"><h1>الميزانية الشخصية</h1><p class="mu">${reg?'إنشاء حساب جديد':'تسجيل الدخول'}</p>
+ <input id="u" type="email" placeholder="البريد الإلكتروني" autocomplete="email">${reg?'<input id="n" placeholder="الاسم الكامل (اختياري)">':''}
+ <input id="p" type="password" placeholder="كلمة المرور (6 أحرف فأكثر)" autocomplete="${reg?'new-password':'current-password'}">${reg?'<input id="p2" type="password" placeholder="تأكيد كلمة المرور">':''}
+ <p class="out" id="m">${msg}</p><button id="go" style="width:100%">${reg?'تسجيل':'دخول'}</button>
+ <p><button class="g" id="sw" style="width:100%">${reg?'لدي حساب بالفعل':'مستخدم جديد؟ إنشاء حساب'}</button></p></div>`;
+ $('#sw').onclick=()=>authView(!reg);
+ $('#go').onclick=async()=>{
+  const u=$('#u').value.trim(),p=$('#p').value,err=t=>$('#m').textContent=t;
+  if(!u||p.length<6)return err('أدخل بريداً وكلمة مرور (6 أحرف على الأقل)');
+  if(reg&&p!==$('#p2').value)return err('كلمتا المرور غير متطابقتين');
+  $('#go').disabled=true;
+  const r=reg?await sb.auth.signUp({email:u,password:p,options:{data:{name:$('#n').value.trim()}}}):await sb.auth.signInWithPassword({email:u,password:p});
+  $('#go').disabled=false;
+  if(r.error)return err(r.error.message);
+  if(!r.data.session)return err('تم إنشاء الحساب. افتح رسالة التأكيد في بريدك ثم سجّل الدخول.');
+  start(r.data.session);
+ };
+}
+async function start(session){
+ ST.user=session.user.email;ST.name=session.user.user_metadata.name||ST.user;
+ try{await loadAll();render()}catch(e){app.innerHTML='<div class="card out">تعذر الاتصال بقاعدة البيانات: '+esc(e.message)+'</div>'}
+}
+// ---------- helpers ----------
+const inM=(d,p)=>p==='all'||(p==='year'?d.slice(0,4)===ST.month.slice(0,4):d.slice(0,7)===ST.month);
+const sum=a=>a.reduce((s,x)=>s+(+x.amount||0),0);
+const by=(a,k)=>{const m={};a.forEach(x=>m[x[k]]=(m[x[k]]||0)+(+x.amount||0));return Object.entries(m).sort((a,b)=>b[1]-a[1])};
+const sel=a=>a.map(x=>`<option>${x}</option>`).join('');
+function stats(p){
+ const I=ST.data.income.filter(x=>inM(x.date,p)),E=ST.data.expenses.filter(x=>inM(x.date,p));
+ const ti=sum(I),te=sum(E);return{I,E,ti,te,bal:ti-te,rate:ti?Math.round((ti-te)/ti*100):0};
+}
+// ---------- views ----------
+function render(){
+ if(!ST.user)return authView(false);
+ const u={name:ST.name};
+ const T=[['dash','لوحة التحكم'],['income','الدخل'],['exp','المصروفات'],['debt','الديون'],['rep','التقارير']];
+ app.innerHTML=`<div class="row nop"><h1 style="flex:2">مرحباً ${esc(u.name||ST.user)}</h1>
+  <input type="month" id="mo" value="${ST.month}"><button class="g" id="bk">نسخة احتياطية</button><button class="g" id="lo">خروج</button></div>
+  <div class="tabs nop">${T.map(t=>`<button data-t="${t[0]}" class="${ST.tab===t[0]?'on':''}">${t[1]}</button>`).join('')}</div><div id="v"></div>`;
+ $('#mo').onchange=e=>{ST.month=e.target.value||ST.month;render()};
+ $('#lo').onclick=async()=>{await sb.auth.signOut();ST.user=null;ST.data=null;authView(false)};
+ $('#bk').onclick=()=>dl('budget-backup-'+today()+'.json',JSON.stringify(ST.data));
+ document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{ST.tab=b.dataset.t;render()});
+ ({dash,income:()=>listView('income'),exp:()=>listView('expenses'),debt:debts,rep:report}[ST.tab==='exp'?'exp':ST.tab])();
+}
+function dash(){
+ const s=stats('month'),debt=ST.data.debts.filter(d=>!d.paid);
+ const on=sum(debt.filter(d=>d.dir==='on')),forr=sum(debt.filter(d=>d.dir==='for'));
+ const late=debt.filter(d=>d.due&&d.due<today());
+ const cats=by(s.E,'cat'),mx=cats[0]?cats[0][1]:1;
+ $('#v').innerHTML=`<div class="kpis"><div class="kpi">الدخل<b class="in">${fmt(s.ti)}</b></div><div class="kpi">المصروفات<b class="out">${fmt(s.te)}</b></div>
+ <div class="kpi">الصافي<b class="${s.bal<0?'out':'in'}">${fmt(s.bal)}</b></div><div class="kpi">نسبة الادخار<b>${s.rate}%</b></div>
+ <div class="kpi">ديون علينا<b class="out">${fmt(on)}</b></div><div class="kpi">ديون لنا<b class="in">${fmt(forr)}</b></div></div>
+ ${late.length?`<div class="card out" style="margin-top:12px">تنبيه: لديك ${late.length} دين/ديون تجاوزت تاريخ السداد المتوقع.</div>`:''}
+ <div class="card" style="margin-top:12px"><h2>المصروفات حسب الفئة (${ST.month})</h2>${cats.map(c=>`<div class="row"><span>${esc(c[0])}</span><span style="text-align:left">${fmt(c[1])} (${s.te?Math.round(c[1]/s.te*100):0}%)</span></div><div class="bar"><i style="width:${c[1]/mx*100}%"></i></div>`).join('')||'<p class="mu">لا توجد مصروفات في هذا الشهر.</p>'}</div>
+ <div class="card"><h2>حاسبة الزكاة</h2><div class="row"><input id="zv" type="number" placeholder="المبلغ الذي حال عليه الحول"><button id="zb">احسب 2.5%</button></div><p id="zr" class="mu"></p></div>`;
+ $('#zb').onclick=()=>$('#zr').textContent='الزكاة المقدّرة: '+fmt($('#zv').value*0.025)+' (تأكد من بلوغ النصاب وحولان الحول)';
+}
+function listView(k){
+ const isI=k==='income',cats=isI?INC:EXP,rows=ST.data[k].filter(x=>inM(x.date,'month')).sort((a,b)=>b.date.localeCompare(a.date));
+ $('#v').innerHTML=`<div class="card nop"><h2>${isI?'إضافة دخل':'إضافة مصروف'}</h2><div class="row"><input type="date" id="d" value="${today()}"><select id="c">${sel(cats)}</select>
+ <input type="number" id="a" placeholder="المبلغ" step="0.01" min="0"><input id="n" placeholder="ملاحظة"><button id="ad">إضافة</button></div></div>
+ <div class="card"><h2>${isI?'سجل الدخل':'سجل المصروفات'} — ${ST.month} (الإجمالي ${fmt(sum(rows))})</h2><div class="tw"><table><tr><th>التاريخ</th><th>الفئة</th><th>المبلغ</th><th>ملاحظة</th><th></th></tr>
+ ${rows.map(r=>`<tr><td>${r.date}</td><td>${esc(r.cat)}</td><td class="${isI?'in':'out'}">${fmt(r.amount)}</td><td>${esc(r.note)}</td><td><button class="d" data-x="${r.id}">حذف</button></td></tr>`).join('')||'<tr><td colspan=5 class="mu">لا توجد سجلات</td></tr>'}</table></div></div>`;
+ $('#ad').onclick=()=>{const a=+$('#a').value;if(!(a>0)||!$('#d').value)return alert('أدخل تاريخاً ومبلغاً صحيحاً');
+  add(k,{date:$('#d').value,cat:$('#c').value,amount:a,note:$('#n').value})};
+ document.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>del(k,b.dataset.x));
+}
+function debts(){
+ const L=ST.data.debts.slice().sort((a,b)=>(a.due||'9').localeCompare(b.due||'9'));
+ $('#v').innerHTML=`<div class="card nop"><h2>إضافة دين</h2><div class="row"><select id="dr"><option value="on">دين علينا</option><option value="for">دين لنا</option></select>
+ <input id="pe" placeholder="اسم الشخص/الجهة"><input type="number" id="a" placeholder="المبلغ" step="0.01" min="0"><input type="date" id="du" title="تاريخ السداد المتوقع"><input id="rs" placeholder="سبب الدين"><button id="ad">إضافة</button></div></div>
+ <div class="card"><h2>سجل الديون</h2><div class="tw"><table><tr><th>النوع</th><th>الشخص</th><th>المبلغ</th><th>السداد المتوقع</th><th>السبب</th><th>الحالة</th><th></th></tr>
+ ${L.map(d=>`<tr><td>${d.dir==='on'?'علينا':'لنا'}</td><td>${esc(d.person)}</td><td class="${d.dir==='on'?'out':'in'}">${fmt(d.amount)}</td><td>${d.due||'-'}</td><td>${esc(d.reason)}</td>
+ <td><span class="tag ${!d.paid&&d.due&&d.due<today()?'late':''}">${d.paid?'تم السداد':(d.due&&d.due<today()?'متأخر':'قائم')}</span></td>
+ <td><button class="g" data-p="${d.id}">${d.paid?'إلغاء السداد':'تم السداد'}</button><button class="d" data-x="${d.id}">حذف</button></td></tr>`).join('')||'<tr><td colspan=7 class="mu">لا توجد ديون</td></tr>'}</table></div></div>`;
+ $('#ad').onclick=()=>{const a=+$('#a').value;if(!(a>0)||!$('#pe').value.trim())return alert('أدخل الاسم والمبلغ');
+  add('debts',{dir:$('#dr').value,person:$('#pe').value,amount:a,due:$('#du').value||null,reason:$('#rs').value})};
+ document.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>del('debts',b.dataset.x));
+ document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const d=ST.data.debts.find(x=>x.id===b.dataset.p);upd('debts',d.id,{paid:!d.paid})});
+}
+function report(){
+ const p=ST.rep,s=stats(p),pl={month:'شهر '+ST.month,year:'سنة '+ST.month.slice(0,4),all:'كل الفترات'}[p],D=ST.data.debts;
+ $('#v').innerHTML=`<div class="card nop"><div class="row"><select id="rp"><option value="month">شهري</option><option value="year">سنوي</option><option value="all">الكل</option></select>
+ <button id="xl">تصدير Excel</button><button id="pf">تصدير PDF</button></div></div>
+ <div class="card" id="rep"><h2>تقرير الميزانية — ${pl}</h2><p class="mu">المستخدم: ${esc(ST.user)} — تاريخ التقرير: ${today()}</p>
+ <div class="kpis"><div class="kpi">الدخل<b>${fmt(s.ti)}</b></div><div class="kpi">المصروفات<b>${fmt(s.te)}</b></div><div class="kpi">الصافي<b>${fmt(s.bal)}</b></div><div class="kpi">نسبة الادخار<b>${s.rate}%</b></div></div>
+ <h2 style="margin-top:14px">الدخل حسب المصدر</h2><table>${by(s.I,'cat').map(c=>`<tr><td>${esc(c[0])}</td><td>${fmt(c[1])}</td></tr>`).join('')||'<tr><td class="mu">لا يوجد</td></tr>'}</table>
+ <h2 style="margin-top:14px">المصروفات حسب الفئة</h2><table>${by(s.E,'cat').map(c=>`<tr><td>${esc(c[0])}</td><td>${fmt(c[1])}</td><td>${s.te?Math.round(c[1]/s.te*100):0}%</td></tr>`).join('')||'<tr><td class="mu">لا يوجد</td></tr>'}</table>
+ <h2 style="margin-top:14px">الديون القائمة</h2><table><tr><th>النوع</th><th>الشخص</th><th>المبلغ</th><th>السداد</th><th>السبب</th></tr>${D.filter(d=>!d.paid).map(d=>`<tr><td>${d.dir==='on'?'علينا':'لنا'}</td><td>${esc(d.person)}</td><td>${fmt(d.amount)}</td><td>${d.due||'-'}</td><td>${esc(d.reason)}</td></tr>`).join('')||'<tr><td colspan=5 class="mu">لا توجد ديون قائمة</td></tr>'}</table>
+ <p class="mu" style="margin-top:12px">حقوق فكرية بشير شراح 2026</p></div>`;
+ $('#rp').value=p;$('#rp').onchange=e=>{ST.rep=e.target.value;render()};
+ $('#xl').onclick=()=>toXlsx(s,p);$('#pf').onclick=toPdf;
+}
+// ---------- export ----------
+function dl(name,data){const b=data instanceof Blob?data:new Blob([data]);const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1500)}
+function toXlsx(s,p){
+ const wb=XLSX.utils.book_new(),A=(n,rows)=>{const w=XLSX.utils.aoa_to_sheet(rows);w['!cols']=[{wch:16},{wch:18},{wch:14},{wch:24},{wch:24}];XLSX.utils.book_append_sheet(wb,w,n)};
+ A('الملخص',[['البند','القيمة'],['الدخل',s.ti],['المصروفات',s.te],['الصافي',s.bal],['نسبة الادخار %',s.rate],[],['الدخل حسب المصدر'],...by(s.I,'cat'),[],['المصروفات حسب الفئة'],...by(s.E,'cat')]);
+ A('الدخل',[['التاريخ','المصدر','المبلغ','ملاحظة'],...s.I.map(x=>[x.date,x.cat,+x.amount,x.note])]);
+ A('المصروفات',[['التاريخ','الفئة','المبلغ','ملاحظة'],...s.E.map(x=>[x.date,x.cat,+x.amount,x.note])]);
+ A('الديون',[['النوع','الشخص','المبلغ','السداد المتوقع','السبب','الحالة'],...ST.data.debts.map(d=>[d.dir==='on'?'علينا':'لنا',d.person,+d.amount,d.due||'',d.reason,d.paid?'تم السداد':'قائم'])]);
+ wb.Workbook={Views:[{RTL:true}]};
+ dl('budget-report-'+ST.month+'.xlsx',new Uint8Array(XLSX.write(wb,{bookType:'xlsx',type:'array'})));
+}
+async function toPdf(){
+ const el=$('#rep'),prev=document.documentElement.getAttribute('data-theme');
+ document.documentElement.setAttribute('data-theme','light');
+ try{
+  const cv=await html2canvas(el,{scale:2,backgroundColor:'#ffffff'});
+  const {jsPDF}=window.jspdf,pdf=new jsPDF('p','mm','a4'),W=190,H=277,ph=cv.width*H/W;
+  for(let y=0,i=0;y<cv.height;y+=ph,i++){
+   const c=document.createElement('canvas');c.width=cv.width;c.height=Math.min(ph,cv.height-y);
+   c.getContext('2d').drawImage(cv,0,y,cv.width,c.height,0,0,cv.width,c.height);
+   if(i)pdf.addPage();pdf.addImage(c.toDataURL('image/jpeg',0.92),'JPEG',10,10,W,c.height*W/cv.width);
+  }
+  await dl('budget-report-'+ST.month+'.pdf',pdf.output('arraybuffer'));
+ }catch(e){alert('تعذر إنشاء PDF')}
+ finally{prev?document.documentElement.setAttribute('data-theme',prev):document.documentElement.removeAttribute('data-theme')}
+}
+// ---------- start ----------
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+(async()=>{
+ if(!sb){app.innerHTML='<div class="card"><h1>الإعداد مطلوب</h1><p>افتح الملف config.js وضع رابط مشروع Supabase والمفتاح العام (anon key) كما في ملف README.</p></div>';return}
+ const {data}=await sb.auth.getSession();
+ data.session?start(data.session):authView(false);
+})();
+</script>
+</body>
+</html>
