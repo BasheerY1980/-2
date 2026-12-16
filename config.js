@@ -1,5 +1,5 @@
 // ضع بيانات مشروعك من Supabase: Project Settings > API
 window.BUDGET_CONFIG = {
-  SUPABASE_URL: "https://YOUR-PROJECT.supabase.co",
-  SUPABASE_ANON_KEY: "YOUR-ANON-PUBLIC-KEY"
+  SUPABASE_URL: "https://xxxx.supabase.co",
+  SUPABASE_ANON_KEY: "KEY=sb_publishable_xxxx"
 };
